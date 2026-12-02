@@ -34,12 +34,11 @@ PROFILES = {
     "AGENT": [
         "groq:openai/gpt-oss-120b",
         "google:gemini-3.8-flash",
-        "google:gemini-3.5-flash-lite",
+        "google:gemini-3.8-flash-lite",
     ],
 
     "VISION": [
         "google:gemini-3.8-pro",
-        "google:gemini-3.1-pro",
     ],
     }
 
