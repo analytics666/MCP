@@ -27,7 +27,7 @@ load_dotenv()
 
 PROFILES = {
     "FAST": [
-        "groq:openai/gpt-oss-120b",
+        "groq:llama-3.3-70b-versatile",
         "google:gemini-3.8-flash",
     ],
 
