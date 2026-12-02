@@ -39,7 +39,7 @@ PROFILES = {
     ],
 
     "VISION": [
-        "google:gemini-3.8-flash",
+        "google:gemini-4-hydrogen",
         "google:gemini-3.1-pro",
     ],
     }
