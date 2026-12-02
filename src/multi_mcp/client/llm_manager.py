@@ -44,6 +44,8 @@ PROFILES = {
     }
 
 TIMEOUT = 60      # seconds to wait for one model
+TIMEOUTS = {"VISION": 180}   # reading a bill image into JSON is slow. Google treats this timeout as the
+                             # request deadline, so a short one gives "504 DEADLINE_EXCEEDED"
 RETRIES = 1       # the library's own retries: keep this small, or a 429 makes us wait a long time
                   # before the fallback model gets its turn
 
@@ -53,7 +55,7 @@ def log(*args):
     print(*args, file=sys.stderr, flush=True)
 
 
-def _build(spec):
+def _build(spec, timeout=TIMEOUT):
     """Create one model. Returns None when its API key is missing."""
     provider, name = spec.split(":", 1)
 
@@ -61,13 +63,13 @@ def _build(spec):
         if not os.getenv("GROQ_API_KEY"):
             return None
         from langchain_groq import ChatGroq
-        return ChatGroq(model=name, timeout=TIMEOUT, max_retries=RETRIES)
+        return ChatGroq(model=name, timeout=timeout, max_retries=RETRIES)
 
     if provider == "google":
         if not (os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")):
             return None
         from langchain_google_genai import ChatGoogleGenerativeAI
-        return ChatGoogleGenerativeAI(model=name, timeout=TIMEOUT, max_retries=RETRIES)
+        return ChatGoogleGenerativeAI(model=name, timeout=timeout, max_retries=RETRIES)
 
     raise ValueError(f"unknown provider '{provider}' in '{spec}' (use groq: or google:)")
 
@@ -82,7 +84,7 @@ def get_models(profile):
     for spec in specs:
         spec = spec.strip()
         try:
-            model = _build(spec)
+            model = _build(spec, TIMEOUTS.get(profile, TIMEOUT))
         except Exception as e:
             log(f"[llm] skipping {spec}: {e}")
             continue

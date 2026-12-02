@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import mimetypes
@@ -13,6 +14,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 from multi_mcp.client.llm_manager import get_structured_llm   # noqa: E402
 
 load_dotenv()
+
+ATTEMPTS = 3      # how many times we ask the AI before giving up
+RETRY_WAIT = 3    # seconds to wait before the 2nd try, 6 before the 3rd
+
+
+def log(*args):
+    """stdout is the MCP channel of this server, so log to stderr."""
+    print(*args, file=sys.stderr, flush=True)
 
 
 def save_quotation_state(quotation_id, data):
@@ -93,19 +102,23 @@ class StructuredOutput(BaseModel):
     )
 
 
-async def information_extractor(image_path: str):
-    """Read the bill. Returns (bill_info dict, required_capacity, monthly_consumption list)."""
+def _image_as_base64(image_path: str) -> str:
+    """Base64 of the bill. A very large photo is shrunk first: smaller upload = faster answer."""
+    from io import BytesIO
+    from PIL import Image
 
-    # VISION profile: primary model first, the fallback model if it fails
-    structured_llm = get_structured_llm("VISION", StructuredOutput, method="json_mode")
+    img = Image.open(image_path)
+    if max(img.size) <= 2000:
+        return base64.b64encode(Path(image_path).read_bytes()).decode("utf-8")
 
-    mime_type = mimetypes.guess_type(image_path)[0] or "image/jpeg"
+    img.thumbnail((2000, 2000))
+    buffer = BytesIO()
+    img.convert("RGB").save(buffer, format="JPEG", quality=90)
+    return base64.b64encode(buffer.getvalue()).decode("utf-8")
 
-    with open(image_path, "rb") as f:
-        image_base64 = base64.b64encode(
-            f.read()
-        ).decode("utf-8")
 
+async def _read_bill(structured_llm, image_base64: str, mime_type: str) -> dict:
+    """One attempt: ask the model, check the answer. Raises when the answer is not usable."""
     response = await structured_llm.ainvoke(
         [
             {
@@ -127,18 +140,42 @@ async def information_extractor(image_path: str):
             }
         ]
     )
+    result = response.model_dump()
 
-    
-    
-    dict_response = response.model_dump()
+    if len(result["monthly_consumption"]) != 12:
+        raise ValueError(
+            f"The AI returned {len(result['monthly_consumption'])} months of consumption instead of 12."
+        )
+    return result
+
+
+async def information_extractor(image_path: str):
+    """Read the bill. Returns (bill_info dict, required_capacity, monthly_consumption list)."""
+
+    # VISION profile: primary model first, the fallback model if it fails
+    structured_llm = get_structured_llm("VISION", StructuredOutput, method="json_mode")
+    mime_type = mimetypes.guess_type(image_path)[0] or "image/jpeg"
+    image_base64 = _image_as_base64(image_path)
+
+    # Google sometimes answers 504 / 503 / 429 for a moment. Waiting a little and asking again works.
+    last_error = None
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            dict_response = await _read_bill(structured_llm, image_base64, mime_type)
+            break
+        except Exception as e:
+            last_error = e
+            log(f"[bill] attempt {attempt}/{ATTEMPTS} failed: {type(e).__name__}: {str(e)[:200]}")
+            if attempt < ATTEMPTS:
+                await asyncio.sleep(RETRY_WAIT * attempt)
+    else:
+        raise RuntimeError(
+            f"The AI service did not answer after {ATTEMPTS} tries ({last_error}). "
+            "Please try again in a minute."
+        ) from last_error
 
     # a month missing on the bill comes back as None -> count it as 0
     monthly_consumption = [int(v or 0) for v in dict_response["monthly_consumption"].values()]
-    if len(monthly_consumption) != 12:
-        raise ValueError(
-            f"The bill must give 12 months of consumption, the AI returned {len(monthly_consumption)}. "
-            "Please try again or use a clearer picture."
-        )
 
     annual_consumption = sum(monthly_consumption)
     required_capacity = round((annual_consumption / 365) / 4, 2)
