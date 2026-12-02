@@ -27,6 +27,7 @@ load_dotenv()
 
 PROFILES = {
     "FAST": [
+        "google:gemini-4-hydrogen",
         "groq:openai/gpt-oss-120b",
         "google:gemini-3.8-flash",
     ],
@@ -34,7 +35,7 @@ PROFILES = {
     "AGENT": [
         "groq:openai/gpt-oss-120b",
         "google:gemini-3.8-flash",
-        "google:gemini-3.5-flash-lite",
+        "gemini-4-neon",
     ],
 
     "VISION": [
