@@ -27,7 +27,6 @@ load_dotenv()
 
 PROFILES = {
     "FAST": [
-        "google:gemini-4-hydrogen",
         "groq:openai/gpt-oss-120b",
         "google:gemini-3.8-flash",
     ],
@@ -35,11 +34,11 @@ PROFILES = {
     "AGENT": [
         "groq:openai/gpt-oss-120b",
         "google:gemini-3.8-flash",
-        "gemini-4-neon",
+        "google:gemini-3.5-flash-lite",
     ],
 
     "VISION": [
-        "google:gemini-4-hydrogen",
+        "google:gemini-3.8-flash",
         "google:gemini-3.1-pro",
     ],
     }
@@ -47,6 +46,7 @@ PROFILES = {
 TIMEOUT = 60      # seconds to wait for one model
 RETRIES = 1       # the library's own retries: keep this small, or a 429 makes us wait a long time
                   # before the fallback model gets its turn
+
 
 def log(*args):
     """Print to stderr. stdout is the MCP channel of the servers and must stay clean."""
