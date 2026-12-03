@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 # this server is started as a plain script, so add  .../src  to import the shared llm_manager
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
-from multi_mcp.client.llm_manager import get_structured_llm   # noqa: E402
+from multi_mcp.client.llm_manager import vision   # noqa: E402
 
 load_dotenv()
 
@@ -153,7 +153,7 @@ async def information_extractor(image_path: str):
     """Read the bill. Returns (bill_info dict, required_capacity, monthly_consumption list)."""
 
     # VISION profile: primary model first, the fallback model if it fails
-    structured_llm = get_structured_llm("VISION", StructuredOutput, method="json_mode")
+    structured_llm = vision().with_structured_output(StructuredOutput)
     mime_type = mimetypes.guess_type(image_path)[0] or "image/jpeg"
     image_base64 = _image_as_base64(image_path)
 
@@ -174,7 +174,7 @@ async def information_extractor(image_path: str):
             "Please try again in a minute."
         ) from last_error
 
-    # a month missing on the bill comes back as None -> count it as 0
+    # a month missing  on the bill comes back as None -> count it as 0
     monthly_consumption = [int(v or 0) for v in dict_response["monthly_consumption"].values()]
 
     annual_consumption = sum(monthly_consumption)

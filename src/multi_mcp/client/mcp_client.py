@@ -24,9 +24,9 @@ from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.tools import load_mcp_tools
+from langchain_groq import ChatGroq
 
-from multi_mcp.client.llm_manager import get_models, text_of
-
+from multi_mcp.client.llm_manager import fast
 load_dotenv()
 
 SERVERS = Path(__file__).resolve().parents[1] / "servers"
@@ -165,28 +165,28 @@ async def main(query):
     timeout, bad reply - moves on to the next model.
     """
     try:
-        models = get_models("AGENT")
         tools = await _load_agent_tools()
     except Exception as e:
         traceback.print_exc()
         return f"Sorry, something went wrong: {_error_text(e)}"
 
-    last_error = None
-    for model in models:
-        name = getattr(model, "model_name", None) or getattr(model, "model", "model")
-        try:
-            agent = create_agent(model=model, tools=tools, system_prompt=SYSTEM_PROMPT)
-            out = await asyncio.wait_for(
-                agent.ainvoke({"messages": [{"role": "user", "content": query}]}), 180
-            )
-            return text_of(out["messages"][-1])
-        except Exception as e:
-            last_error = e
-            print(f"[agent] model '{name}' failed: {_error_text(e)}  -> trying the next one",
-                  file=sys.stderr)
-            traceback.print_exc()
 
-    return f"Sorry, every model failed. Last error: {_error_text(last_error)}"
+    try:
+        agent = create_agent(fast(), tools=tools, system_prompt=SYSTEM_PROMPT)
+        out = await asyncio.wait_for(
+            agent.ainvoke({"messages": [{"role": "user", "content": query}]}), 180
+        )
+        return (out["messages"][-1].content)
+    except Exception as e:
+        
+        print(f"failed: {_error_text(e)}  -> trying the next one",
+                file=sys.stderr)
+        traceback.print_exc()
+
+    # return f"Sorry, every model failed. Last error: {_error_text(last_error)}"
+
+
+
 
 
 # ---------------------------------------------------------------- quotation
