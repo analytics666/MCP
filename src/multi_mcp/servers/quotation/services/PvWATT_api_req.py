@@ -1,3 +1,4 @@
+import asyncio
 import requests
 import os
 from dotenv import load_dotenv
@@ -30,10 +31,10 @@ async def request_info(city, required_capacity):
         "dc_ac_ratio":1.2
     }
 
-    response = requests.get(url, params=params, timeout=30)
+    response = await asyncio.to_thread(requests.get, url, params=params, timeout=30)
 
     if response.status_code != 200:
         # do not raise_for_status(): its message contains the URL including the api_key
-        raise RuntimeError(f"PVWatts request failed ({response.status_code}): {response.text[:200]}")
+        raise RuntimeError(f"PVWatts request failed ({response.status_code})")
 
     return response

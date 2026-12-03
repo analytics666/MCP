@@ -1,19 +1,17 @@
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from PIL import Image
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.util import Emu, Inches
-from datetime import date
 
 
 HERE = Path(__file__).resolve().parent
 
 TEMPLATE_PATH = HERE / "quotation_template.pptx"   # put your template next to this file
-OUTPUT_PATH = HERE / "quotation_output.pptx"
 
 # Charts go on slide 7, one below the other, in this order
-CHART_DIR = HERE / "sample chats"
 CHART_SLIDE = 7
 CHART_FILES = [
     "Solar_Radiation_(kWh - m2- day).jpg",   # 1st (top)
@@ -32,9 +30,9 @@ def replace_in_text_frame(text_frame, information):
 
     for paragraph in text_frame.paragraphs:
 
-        # Keep checking because there may be multiple
-        # placeholders in the same paragraph.
-        while True:
+        # Move backwards so replacement text is never treated as a placeholder.
+        search_end = len(paragraph.text)
+        while search_end:
 
             runs = paragraph.runs
 
@@ -47,11 +45,16 @@ def replace_in_text_frame(text_frame, information):
 
             found_placeholder = False
 
-            for key, value in information.items():
+            matches = sorted(
+                ((full_text.rfind("{{" + key + "}}", 0, search_end), key, value)
+                 for key, value in information.items()),
+                key=lambda match: match[0],
+                reverse=True,
+            )
+            for start_index, key, value in matches:
 
                 placeholder = "{{" + key + "}}"
 
-                start_index = full_text.find(placeholder)
 
                 if start_index == -1:
                     continue
@@ -157,6 +160,7 @@ def replace_in_text_frame(text_frame, information):
                     ):
                         runs[i].text = ""
 
+                search_end = start_index
                 found_placeholder = True
                 break
 
@@ -213,7 +217,7 @@ def process_shape(shape, information):
                 )
 
 
-def add_charts(prs):
+def add_charts(prs, chart_dir):
     """Stack the 3 charts on slide 7 (top to bottom), keeping their proportions."""
 
     if len(prs.slides) < CHART_SLIDE:
@@ -224,7 +228,7 @@ def add_charts(prs):
     # (file, height / width) of every chart that exists
     charts = []
     for name in CHART_FILES:
-        file = CHART_DIR / name
+        file = chart_dir / name
         if file.is_file():
             with Image.open(file) as img:
                 charts.append((file, img.height / img.width))
@@ -250,7 +254,7 @@ def add_charts(prs):
         top += height + gap
 
 
-def pptx_generator(information):
+def pptx_generator(information, chart_dir, output_path):
     """
     Generate the final quotation PPTX
     from the predefined template.
@@ -270,19 +274,20 @@ def pptx_generator(information):
                 information
             )
 
-    add_charts(prs)
+    add_charts(prs, chart_dir)
 
-    prs.save(str(OUTPUT_PATH))
+    with NamedTemporaryFile(dir=output_path.parent, suffix=".pptx", delete=False) as file:
+        staged = Path(file.name)
+        try:
+            prs.save(file)
+        except BaseException:
+            file.close()
+            staged.unlink(missing_ok=True)
+            raise
+    try:
+        staged.replace(output_path)
+    finally:
+        staged.unlink(missing_ok=True)
 
-    return str(OUTPUT_PATH)
+    return str(output_path)
 
-
-if __name__ == "__main__":
-    # quick test: python pptx_generation.py   (needs quotation_template.pptx next to this file)
-    test_information = {
-        "proposal_capacity": "3.1",
-        "name": "TEST CUSTOMER",
-        "consumer_no": "123456789012",
-        "date": date.today().strftime("%d/%m/%Y"),
-    }
-    print(pptx_generator(test_information))

@@ -10,23 +10,24 @@ The one MCP client of the project.
 The MCP servers are started once and kept running, so a tool call is fast.
 If you change server code, restart Streamlit.
 
-If something fails, the full error is printed in the terminal where Streamlit runs.
+Failures are logged by exception type to avoid exposing provider credentials.
 """
 
 import asyncio
 import os
 import sys
 import threading
-import traceback
 from pathlib import Path
 
+from anyio import BrokenResourceError, ClosedResourceError, EndOfStream
 from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.tools import load_mcp_tools
-from langchain_groq import ChatGroq
+from mcp.shared.exceptions import McpError
+from mcp.types import CONNECTION_CLOSED
 
-from multi_mcp.client.llm_manager import fast
+from multi_mcp.client.llm_manager import get_models, text_of
 load_dotenv()
 
 SERVERS = Path(__file__).resolve().parents[1] / "servers"
@@ -54,11 +55,12 @@ def _server(script):
     }
 
 
-client = MultiServerMCPClient({
-    "rag": _server("rag_server/rag_server.py"),
-    "quotation": _server("quotation/quotation.py"),
-    "price": _server("price/price_server.py"),
-})
+def _client():
+    return MultiServerMCPClient({
+        "rag": _server("rag_server/rag_server.py"),
+        "quotation": _server("quotation/quotation.py"),
+        "price": _server("price/price_server.py"),
+    })
 
 # One background event loop for all MCP work. Streamlit re-runs the script on every
 # click, so the servers must not belong to a loop that is created and closed each time.
@@ -67,18 +69,16 @@ threading.Thread(target=_loop.run_forever, daemon=True).start()
 
 _sessions = {}      # server name -> open session
 _tasks = {}         # server name -> the task that keeps that session open
-_lock = asyncio.Lock()
+_locks = {}
 
 
 def run_async(coro, timeout=900):
-    return asyncio.run_coroutine_threadsafe(coro, _loop).result(timeout)
-
-
-def _error_text(e):
-    """An ExceptionGroup ("unhandled errors in a TaskGroup") hides the real error -> dig it out."""
-    while isinstance(e, BaseExceptionGroup) and e.exceptions:
-        e = e.exceptions[0]
-    return f"{type(e).__name__}: {e}"
+    future = asyncio.run_coroutine_threadsafe(coro, _loop)
+    try:
+        return future.result(timeout)
+    except TimeoutError:
+        future.cancel()
+        return {"status": "error", "error": "The request timed out. Please try again."}
 
 
 # ---------------------------------------------------------------- MCP sessions
@@ -89,59 +89,63 @@ def _error_text(e):
 async def _keep_open(name, started):
     session = None
     try:
-        async with client.session(name) as session:
+        async with _client().session(name) as session:
             _sessions[name] = session
-            started.set_result(session)
+            if not started.done():
+                started.set_result(session)
             await asyncio.Event().wait()        # wait here until this task is cancelled
     except Exception as e:
         if not started.done():
             started.set_exception(e)            # tell get_session why the server did not start
         else:
-            traceback.print_exc()               # the server died later: show why
+            print("[MCP]", type(e).__name__, file=sys.stderr)
     finally:
-        if _sessions.get(name) is session:
+        if session is not None and _sessions.get(name) is session:
             del _sessions[name]
 
 
 async def get_session(name):
     """Start the server the first time it is needed, then reuse it."""
-    async with _lock:
+    lock = _locks.setdefault(name, asyncio.Lock())
+    async with lock:
         session = _sessions.get(name)
-
-        if session is not None:
-            try:
-                await asyncio.wait_for(session.send_ping(), 10)
-            except Exception:
-                _tasks[name].cancel()           # the server is dead -> stop it, start a new one
-                session = None
-
         if session is None:
             started = asyncio.get_running_loop().create_future()
             _tasks[name] = asyncio.create_task(_keep_open(name, started))
             try:
                 session = await asyncio.wait_for(started, 180)
-            except Exception:
+            except (Exception, asyncio.CancelledError):
                 _tasks[name].cancel()
+                await asyncio.gather(_tasks[name], return_exceptions=True)
                 raise
 
         return session
 
 
+def _retire_closed_session(name, session, error):
+    closed = isinstance(error, (BrokenResourceError, ClosedResourceError, EndOfStream))
+    closed = closed or isinstance(error, McpError) and error.error.code == CONNECTION_CLOSED
+    if closed and session is not None and _sessions.get(name) is session:
+        del _sessions[name]
+        _tasks.pop(name).cancel()
+
+
 async def call_tool(server, tool_name, args):
     """Call one MCP tool and return the dict it returned (never raises)."""
+    session = None
     try:
         session = await get_session(server)
-        result = await asyncio.wait_for(session.call_tool(tool_name, args), 300)
+        result = await asyncio.wait_for(session.call_tool(tool_name, args), 570 if tool_name == "analyze_bill" else 180)
     except Exception as e:
-        traceback.print_exc()
-        return {"status": "error", "error": _error_text(e)}
+        _retire_closed_session(server, session, e)
+        print("[MCP]", type(e).__name__, file=sys.stderr)
+        return {"status": "error", "error": "The service did not respond. Please try again."}
 
     if result.structuredContent is not None:
         return result.structuredContent
 
     # e.g. the arguments did not pass validation
-    text = result.content[0].text if result.content else "no output"
-    return {"status": "error", "error": text[:400]}
+    return {"status": "error", "error": "The service could not process the request."}
 
 
 # ---------------------------------------------------------------- chat agent
@@ -150,11 +154,13 @@ async def _load_agent_tools():
     """Tools of every agent server. A server that cannot start is skipped (its error is printed)."""
     tools = []
     for name in AGENT_SERVERS:
+        session = None
         try:
-            tools += await load_mcp_tools(await get_session(name))
+            session = await get_session(name)
+            tools += await load_mcp_tools(session)
         except Exception as e:
-            print(f"[agent] server '{name}' could not start: {_error_text(e)}", file=sys.stderr)
-            traceback.print_exc()
+            _retire_closed_session(name, session, e)
+            print(f"[agent] server '{name}' could not start: {type(e).__name__}", file=sys.stderr)
     return tools
 
 
@@ -165,48 +171,35 @@ async def main(query):
     timeout, bad reply - moves on to the next model.
     """
     try:
-        tools = await _load_agent_tools()
-    except Exception as e:
-        traceback.print_exc()
-        return f"Sorry, something went wrong: {_error_text(e)}"
+        return await asyncio.wait_for(_chat(query), 180)
+    except Exception as error:
+        print("[chat]", type(error).__name__, file=sys.stderr)
+        return "The chat service is unavailable. Please try again."
 
 
-    try:
-        agent = create_agent(fast(), tools=tools, system_prompt=SYSTEM_PROMPT)
-        out = await asyncio.wait_for(
-            agent.ainvoke({"messages": [{"role": "user", "content": query}]}), 180
-        )
-
-        response = out["messages"][-1].content
-
-        if isinstance(response, list):
-            response = "\n".join(
-                block["text"]
-                for block in response
-                if block.get("type") == "text")
-            
-        return (response)
-    
-    except Exception as e:
-        
-        print(f"failed: {_error_text(e)}  -> trying the next one",
-                file=sys.stderr)
-        traceback.print_exc()
-
-    # return f"Sorry, every model failed. Last error: {_error_text(last_error)}"
-
-
-
+async def _chat(query):
+    tools = await _load_agent_tools()
+    if not tools:
+        return "The chat service is unavailable. Please try again."
+    for model in get_models("FAST"):
+        try:
+            agent = create_agent(model, tools=tools, system_prompt=SYSTEM_PROMPT)
+            answer = await agent.ainvoke({"messages": [{"role": "user", "content": query}]})
+            return text_of(answer["messages"][-1])
+        except Exception as error:
+            print("[chat model]", type(error).__name__, file=sys.stderr)
+    return "The chat service is unavailable. Please try again."
 
 
 # ---------------------------------------------------------------- quotation
 
-async def resume_quotation(bill_info, required_capacity, monthly_consumption, form):
+async def resume_quotation(bill_info, required_capacity, monthly_consumption, form, request_id):
     """The 3 steps after the form. Returns the last dict (or the first error)."""
     q = "quotation"
 
     a = await call_tool(q, "continue_quotation", {
         "bill_info": bill_info,
+        "request_id": request_id,
         "required_capacity": required_capacity,
         "user_input_fields": form,
     })
@@ -215,6 +208,7 @@ async def resume_quotation(bill_info, required_capacity, monthly_consumption, fo
 
     b = await call_tool(q, "generate_solar_analysis", {
         "city": a["city"],
+        "request_id": a["request_id"],
         "required_capacity": a["required_capacity"],
         "monthly_consumption": monthly_consumption,
     })
@@ -223,4 +217,5 @@ async def resume_quotation(bill_info, required_capacity, monthly_consumption, fo
 
     return await call_tool(q, "create_quotation", {
         "quotation_information": a["quotation_information"],
+        "request_id": b["request_id"],
     })

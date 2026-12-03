@@ -14,7 +14,24 @@ else:
     raise RuntimeError(f"Could not find src/multi_mcp above {here}")
 
 from multi_mcp.client.mcp_client import run_async, main, call_tool, resume_quotation
-from auth import require_login   # ui/auth.py
+from auth import require_login
+from multi_mcp.quotation_files import cleanup, purge_old_files, save_upload, work_dir
+from multi_mcp.client.llm_manager import PROFILES
+
+
+@st.cache_resource(show_spinner=False)
+def initialize_app():
+    for key in ("GOOGLE_API_KEY", "GROQ_API_KEY", "PvWATT_API_KEY",
+                *(f"{profile}_MODELS" for profile in PROFILES)):
+        try:
+            value = st.secrets.get(key)
+        except (FileNotFoundError, KeyError):
+            value = None
+        if value:
+            os.environ[key] = str(value)
+    purge_old_files()
+    return True
+
 
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
@@ -60,12 +77,17 @@ def quotation_dialog(pending):
 
         with st.spinner("Creating quotation..."):
             final = run_async(resume_quotation(
-                bill_info, required_capacity, monthly_consumption, user_input_fields
+                bill_info, required_capacity, monthly_consumption, user_input_fields, pending["request_id"]
             ))
 
         if final.get("status") == "quotation_created":
-            with open(final["path"], "rb") as f:
-                pptx_bytes = f.read()
+            request_id = pending["request_id"]
+            try:
+                pptx_bytes = (work_dir(request_id) / f"quotation_{request_id}.pptx").read_bytes()
+            except OSError:
+                st.error("Quotation file is unavailable. Please try again.")
+                return
+            cleanup(request_id)
 
             # file lives inside the chat message so the button stays with it
             st.session_state.messages.append({
@@ -73,14 +95,21 @@ def quotation_dialog(pending):
                 "content": "✅ Quotation created.",
                 "file": pptx_bytes,
             })
+            st.session_state.messages = st.session_state.messages[-50:]
             st.session_state.pending = None
             st.rerun()
         else:
             st.error(f"Quotation could not be created: {final.get('error')}")
 
 
-require_login()   # login page; the app below runs only after a successful login
+def clear_pending_files():
+    pending = st.session_state.get("pending")
+    if pending:
+        cleanup(pending["request_id"])
 
+
+initialize_app()
+require_login(on_logout=clear_pending_files)
 st.title("Aviro")
 
 if "messages" not in st.session_state:
@@ -110,30 +139,34 @@ open_form = False
 
 if user_input:
     save_path = None
+    request_id = None
     user_text = user_input.text or ""
 
     if user_input.files:
-        os.makedirs("temp", exist_ok=True)
         uploaded_file = user_input.files[0]
-        save_path = os.path.abspath(os.path.join("temp", uploaded_file.name))
-        with open(save_path, "wb") as f:
-            f.write(uploaded_file.getbuffer())
+        try:
+            request_id, save_path = save_upload(uploaded_file.name, uploaded_file.getbuffer())
+        except (ValueError, OSError) as error:
+            st.error(str(error) if isinstance(error, ValueError) else "Could not save the bill.")
+            st.stop()
         user_text = user_text or f"📎 {uploaded_file.name}"
 
     st.chat_message("user").markdown(user_text)
 
-    is_bill = save_path and save_path.lower().endswith((".jpg", ".jpeg", ".png"))
+    is_bill = save_path is not None
 
     if is_bill:
         # electricity bill -> quotation workflow
         with st.spinner("Reading the electricity bill..."):
-            result = run_async(call_tool("quotation","analyze_bill", {"image_path": save_path}))
+            result = run_async(call_tool("quotation","analyze_bill", {"image_path": str(save_path), "request_id": request_id}))
 
         if result.get("status") == "input_required":
+            clear_pending_files()
             st.session_state.pending = result
             open_form = True
             reply = "Bill analysed. Please fill in the quotation details."
         else:
+            cleanup(request_id)
             reply = f"❌ Could not read the bill: {result.get('error')}"
     else:
         # any other question -> chat agent
@@ -146,11 +179,10 @@ if user_input:
 
     st.session_state.messages.append({"role": "user", "content": user_text})
     st.session_state.messages.append({"role": "assistant", "content": reply})
+    st.session_state.messages = st.session_state.messages[-50:]
     st.chat_message("assistant").markdown(reply)
 
 if open_form:
     quotation_dialog(st.session_state.pending)
-elif st.session_state.pending:
-    # form was closed before it was finished -> let the salesman reopen it
-    if st.button("📝 Fill quotation details"):
-        quotation_dialog(st.session_state.pending)
+elif st.session_state.pending and st.button("📝 Fill quotation details"):
+    quotation_dialog(st.session_state.pending)

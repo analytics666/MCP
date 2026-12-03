@@ -2,12 +2,14 @@ import sys
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from services.bill_info_extractor import information_extractor
+from services.bill_info_extractor import BillReadError, information_extractor
 from services.solar_calculator import solar_calculation
 from services.PvWATT_api_req import request_info
 from services.chart_generator import chart_generators
 from services.pptx_generation import pptx_generator
 from pathlib import Path
+
+from multi_mcp.quotation_files import upload_path, work_dir
 
 
 def log(*args):
@@ -38,7 +40,7 @@ class QuotationInputs(BaseModel):
     sms_remark: str = ""
 
 
-async def analyze_bill(image_path: str) -> dict:
+async def analyze_bill(image_path: str, request_id: str) -> dict:
     """
     Extract information from an electricity bill image.
 
@@ -50,8 +52,8 @@ async def analyze_bill(image_path: str) -> dict:
     """
     try:
         path = Path(image_path)
-        if not path.is_file():
-            return {"status": "error", "error": f"Bill image not found: {image_path}"}
+        if path != upload_path(request_id, path.suffix) or not path.is_file():
+            return {"status": "error", "error": "Bill image is missing."}
 
         bill_info, required_capacity, monthly_consumption = await information_extractor(
             str(path)
@@ -59,6 +61,7 @@ async def analyze_bill(image_path: str) -> dict:
 
         return {
             "status": "input_required",
+            "request_id": request_id,
             "bill_info": bill_info,
             "required_capacity": float(required_capacity),
             "monthly_consumption": [
@@ -66,12 +69,15 @@ async def analyze_bill(image_path: str) -> dict:
             ],
         }
 
+    except BillReadError as error:
+        return {"status": "error", "error": str(error)}
     except Exception as e:
-        log("ANALYZE BILL ERROR:", repr(e))
-        return {"status": "error", "error": repr(e)}
+        log("ANALYZE BILL ERROR:", type(e).__name__)
+        return {"status": "error", "error": "Quotation processing failed. Please try again."}
 
 
 async def continue_quotation(
+    request_id: str,
     bill_info: dict,
     required_capacity: float,          # was `int` -> rejected values like 3.45
     user_input_fields: QuotationInputs,  # was a bare dict -> now typed + validated
@@ -93,17 +99,19 @@ async def continue_quotation(
 
         return {
             "status": "ready_for_solar_analysis",
+            "request_id": request_id,
             "city": bill_info["city"],
             "required_capacity": required_capacity,
             "quotation_information": quotation_information,
         }
 
     except Exception as e:
-        log("CONTINUE QUOTATION ERROR:", repr(e))
-        return {"status": "error", "error": repr(e)}
+        log("CONTINUE QUOTATION ERROR:", type(e).__name__)
+        return {"status": "error", "error": "Quotation processing failed. Please try again."}
 
 
 async def generate_solar_analysis(
+    request_id: str,
     city: str,
     required_capacity: float,
     monthly_consumption: list[float],
@@ -114,20 +122,24 @@ async def generate_solar_analysis(
     Inputs: city, required_capacity, monthly_consumption (12 values).
     """
     try:
+        if required_capacity <= 0 or len(monthly_consumption) != 12:
+            return {"status": "error", "error": "Solar analysis needs a positive capacity and 12 months of consumption."}
         PvWatt_response = await request_info(city, required_capacity)
         data = PvWatt_response.json()["outputs"]
         data["monthly_consumption"] = monthly_consumption
 
-        await chart_generators(data)
+        folder = work_dir(request_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        await chart_generators(data, folder)
 
-        return {"status": "solar_analysis_completed", "solar_data": data}
+        return {"status": "solar_analysis_completed", "solar_data": data, "request_id": request_id}
 
     except Exception as e:
-        log("SOLAR ANALYSIS ERROR:", repr(e))
-        return {"status": "error", "error": repr(e)}
+        log("SOLAR ANALYSIS ERROR:", type(e).__name__)
+        return {"status": "error", "error": "Quotation processing failed. Please try again."}
 
 
-async def create_quotation(quotation_information: dict) -> dict:
+async def create_quotation(quotation_information: dict, request_id: str) -> dict:
     """
     Generate the final solar quotation PPTX from the predefined template.
 
@@ -135,9 +147,12 @@ async def create_quotation(quotation_information: dict) -> dict:
     Do not modify or invent quotation information.
     """
     try:
-        path = pptx_generator(quotation_information)  # normal function, not async
+        folder = work_dir(request_id)
+        path = pptx_generator(quotation_information, folder, folder / f"quotation_{request_id}.pptx")
         return {"status": "quotation_created", "path": str(path)}
 
+    except FileNotFoundError:
+        return {"status": "error", "error": "The quotation template is missing."}
     except Exception as e:
-        log("QUOTATION ERROR:", repr(e))
-        return {"status": "error", "error": repr(e)}
+        log("QUOTATION ERROR:", type(e).__name__)
+        return {"status": "error", "error": "Quotation processing failed. Please try again."}
