@@ -176,7 +176,17 @@ async def main(query):
         out = await asyncio.wait_for(
             agent.ainvoke({"messages": [{"role": "user", "content": query}]}), 180
         )
-        return (out["messages"][-1][1]["text"])
+
+        response = out["messages"][-1].content
+
+        if isinstance(response, list):
+            response = "\n".join(
+                block["text"]
+                for block in response
+                if block.get("type") == "text")
+            
+        return (response)
+    
     except Exception as e:
         
         print(f"failed: {_error_text(e)}  -> trying the next one",
