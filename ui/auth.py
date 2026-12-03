@@ -1,9 +1,11 @@
 """
 Simple login for the Streamlit app.
 
-Users are kept in the .env file (never in the code):
+Users are kept in the secrets, never in the code.
 
-    LOGIN_USERS=admin:MyStrongPass1,rahul:AnotherPass2
+  Streamlit Cloud:  App -> Settings -> Secrets, add this line
+      LOGIN_USERS = "admin:MyStrongPass1,rahul:AnotherPass2"
+  Local run:        the same line in .streamlit/secrets.toml, or  LOGIN_USERS=...  in .env
 
     - format is  userid:password  separated by commas
     - a password must not contain a comma
@@ -26,9 +28,15 @@ LOCK_SECONDS = 60   # ... then the login is blocked for this long
 
 
 def get_users():
-    """Read LOGIN_USERS from .env -> {"admin": "MyStrongPass1", ...}"""
+    """Read LOGIN_USERS from the Streamlit secrets (or .env) -> {"admin": "MyStrongPass1", ...}"""
+    try:
+        raw = st.secrets.get("LOGIN_USERS", "")
+    except Exception:          # no secrets file when running locally
+        raw = ""
+    raw = raw or os.getenv("LOGIN_USERS", "")
+
     users = {}
-    for item in os.getenv("LOGIN_USERS", "").split(","):
+    for item in str(raw).split(","):
         if ":" in item:
             user_id, password = item.strip().split(":", 1)
             if user_id.strip() and password:
@@ -59,7 +67,7 @@ def require_login():
 
     users = get_users()
     if not users:
-        st.error("No users are set up. Add  LOGIN_USERS=userid:password  to the .env file and restart.")
+        st.error("No users are set up. Add LOGIN_USERS in the app Secrets (userid:password) and reboot the app.")
         st.stop()
 
     wait = int(st.session_state.get("locked_until", 0) - time.time())
