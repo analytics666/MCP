@@ -14,6 +14,7 @@ else:
     raise RuntimeError(f"Could not find src/multi_mcp above {here}")
 
 from multi_mcp.client.mcp_client import run_async, main, call_tool, resume_quotation
+from auth import require_login   # ui/auth.py
 
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
@@ -77,6 +78,8 @@ def quotation_dialog(pending):
         else:
             st.error(f"Quotation could not be created: {final.get('error')}")
 
+
+require_login()   # login page; the app below runs only after a successful login
 
 st.title("Aviro")
 
