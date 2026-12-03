@@ -1,5 +1,4 @@
-import asyncio
-from threading import Lock
+from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")  # no window: the MCP server runs in the background
@@ -7,27 +6,14 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import numpy as np
 
-_chart_lock = Lock()
+# charts are saved next to this file (stdout must stay clean: it is the MCP channel)
+CHART_DIR = Path(__file__).resolve().parent / "sample chats"
 
 
-async def chart_generators(dict_response, chart_dir):
-    await asyncio.to_thread(_render_charts, dict_response, chart_dir)
+async def chart_generators(dict_response):
+    CHART_DIR.mkdir(exist_ok=True)
 
-
-def _render_charts(dict_response, chart_dir):
-    with _chart_lock:
-        try:
-            _draw_charts(dict_response, chart_dir)
-        finally:
-            plt.close("all")
-
-
-def _draw_charts(dict_response, chart_dir):
-    chart_dir.mkdir(exist_ok=True)
-
-    data = pd.DataFrame({
-        key: dict_response[key] for key in ("solrad_monthly", "ac_monthly", "monthly_consumption")
-    })
+    data = pd.DataFrame(dict_response)
     data["months"] = ["January", "February", "March", "April",
                     "May", "June", "July", "August",
                     "September", "October", "November", "December"]
@@ -38,9 +24,9 @@ def _draw_charts(dict_response, chart_dir):
     ax.bar_label(bars, fmt="%.0f", label_type='center', color='black')
     ax.set_axisbelow(True)
     ax.yaxis.grid(True, alpha=0.7)
-    ax.set_title("Solar Radiation (kWh / m2/ day)")
+    plt.title("Solar Radiation (kWh / m2/ day)")
     # plt.xticks(rotation = 45)
-    fig.savefig(chart_dir / "Solar_Radiation_(kWh - m2- day).jpg")
+    plt.savefig(CHART_DIR / "Solar_Radiation_(kWh - m2- day).jpg")
     # plt.show()
     
     # Solar AC Energy in kWh
@@ -49,9 +35,9 @@ def _draw_charts(dict_response, chart_dir):
     ax.bar_label(bars, fmt="%.0f", label_type='center', color='black')
     ax.set_axisbelow(True)
     ax.yaxis.grid(True, alpha=0.7)
-    ax.set_title("Solar AC  Energy in kWh")
+    plt.title("Solar AC  Energy in kWh")
     # plt.xticks(rotation = 45)
-    fig.savefig(chart_dir / "Solar_AC_Energy_in_kWh.jpg")
+    plt.savefig(CHART_DIR / "Solar_AC_Energy_in_kWh.jpg")
     # plt.show()
     
     # M-O-M Generation Analysis
@@ -119,7 +105,8 @@ def _draw_charts(dict_response, chart_dir):
 
     # 6. Legend & Layout
     ax.legend(frameon=True, facecolor="white", edgecolor="none")
-    fig.tight_layout()
-    fig.savefig(chart_dir / "M-O-M Generation Analysis.jpg")
+    plt.tight_layout()
+    plt.savefig(CHART_DIR / "M-O-M Generation Analysis.jpg")
     # plt.show()
 
+    plt.close("all")

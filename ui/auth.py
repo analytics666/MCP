@@ -15,7 +15,6 @@ Use in app.py:   require_login()   -> shows the login page and stops the app unt
 """
 
 import hmac
-import math
 import os
 import time
 
@@ -32,7 +31,7 @@ def get_users():
     """Read LOGIN_USERS from the Streamlit secrets (or .env) -> {"admin": "MyStrongPass1", ...}"""
     try:
         raw = st.secrets.get("LOGIN_USERS", "")
-    except (FileNotFoundError, KeyError):
+    except Exception:          # no secrets file when running locally
         raw = ""
     raw = raw or os.getenv("LOGIN_USERS", "")
 
@@ -53,14 +52,12 @@ def check_login(user_id, password, users):
     return hmac.compare_digest(password.encode(), users[user_id].encode())
 
 
-def require_login(on_logout=None):
+def require_login():
     """Show the login page until the user is logged in. Call it once, before the rest of the page."""
     if st.session_state.get("user"):
         with st.sidebar:
             st.write(f"👤 **{st.session_state.user}**")
             if st.button("Logout"):
-                if on_logout:
-                    on_logout()
                 st.session_state.clear()   # also clears the chat, so the next person starts fresh
                 st.rerun()
         return
@@ -73,7 +70,7 @@ def require_login(on_logout=None):
         st.error("No users are set up. Add LOGIN_USERS in the app Secrets (userid:password) and reboot the app.")
         st.stop()
 
-    wait = math.ceil(st.session_state.get("locked_until", 0) - time.time())
+    wait = int(st.session_state.get("locked_until", 0) - time.time())
     if wait > 0:
         st.error(f"Too many wrong attempts. Try again in {wait} seconds.")
         st.stop()
