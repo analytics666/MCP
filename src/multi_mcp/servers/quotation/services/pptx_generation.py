@@ -20,7 +20,7 @@ CHART_FILES = [
     "M-O-M Generation Analysis.jpg",         # 3rd (bottom)
 ]
 # free area on the slide, in inches - adjust to your template's title / footer
-CHART_TOP, CHART_BOTTOM, CHART_SIDE, CHART_GAP = 2.2, 0.4, 0.6, 0.19
+CHART_TOP, CHART_BOTTOM, CHART_SIDE, CHART_GAP = 5, 0.4, 0.6, 0.19
 
 
 def replace_in_text_frame(text_frame, information):
