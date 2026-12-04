@@ -22,11 +22,11 @@ CHART_FILES = [
 ]
 
 # Chart positioning
-CHART_LEFT = 0.14
-CHART_WIDTH = 0.74
-CHART_TOP = 0.285
-CHART_BOTTOM = 0.32
-CHART_GAP = 0.052
+CHART_LEFT = 0.07
+CHART_WIDTH = 0.86
+CHART_TOP = 0.22
+CHART_BOTTOM = 0.22
+CHART_GAP = 0.025
 
 def replace_in_text_frame(text_frame, information):
     """
