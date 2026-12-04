@@ -213,17 +213,18 @@ def process_shape(shape, information):
 
 
 def add_charts(prs, chart_dir):
-    """Stack the 3 charts on slide 7 (top to bottom), keeping their proportions."""
+    """Position three charts vertically, matching the reference layout."""
 
     if len(prs.slides) < CHART_SLIDE:
         return
 
     slide = prs.slides[CHART_SLIDE - 1]
 
-    # (file, height / width) of every chart that exists
     charts = []
+
     for name in CHART_FILES:
         file = Path(chart_dir) / name
+
         if file.is_file():
             with Image.open(file) as img:
                 charts.append((file, img.height / img.width))
@@ -231,22 +232,59 @@ def add_charts(prs, chart_dir):
     if not charts:
         return
 
-    area_w = prs.slide_width - Inches(2 * CHART_SIDE)
-    area_h = prs.slide_height - Inches(CHART_TOP + CHART_BOTTOM)
-    gap = Inches(CHART_GAP)
+    # -----------------------------------------
+    # CHART AREA
+    # -----------------------------------------
 
-    # full-width stack is too tall? -> shrink every chart by the same factor
-    stack_h = sum(area_w * ratio for _, ratio in charts) + gap * (len(charts) - 1)
+    slide_width = prs.slide_width
+    slide_height = prs.slide_height
+
+    left = int(slide_width * CHART_LEFT)
+    area_w = int(slide_width * CHART_WIDTH)
+
+    top = int(slide_height * CHART_TOP)
+    area_h = int(
+        slide_height * (1 - CHART_TOP - CHART_BOTTOM)
+    )
+
+    gap = int(slide_height * CHART_GAP)
+
+    # -----------------------------------------
+    # CALCULATE TOTAL CHART HEIGHT
+    # -----------------------------------------
+
+    stack_h = (
+        sum(area_w * ratio for _, ratio in charts)
+        + gap * (len(charts) - 1)
+    )
+
+    # Shrink charts proportionally if required
     scale = min(1, area_h / stack_h)
 
     width = int(area_w * scale)
-    left = Inches(CHART_SIDE) + int((area_w - width) / 2)
-    top = Inches(CHART_TOP)
+
+    # Center charts horizontally
+    chart_left = left + (area_w - width) // 2
+
+    # -----------------------------------------
+    # INSERT CHARTS
+    # -----------------------------------------
+
+    current_top = top
 
     for file, ratio in charts:
+
         height = int(width * ratio)
-        slide.shapes.add_picture(str(file), Emu(left), Emu(int(top)), width=Emu(width), height=Emu(height))
-        top += height + gap
+
+        slide.shapes.add_picture(
+            str(file),
+            Emu(chart_left),
+            Emu(current_top),
+            width=Emu(width),
+            height=Emu(height)
+        )
+
+        current_top += height + gap
 
 
 def pptx_generator(information, folder):
