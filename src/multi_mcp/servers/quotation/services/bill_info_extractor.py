@@ -1,6 +1,5 @@
 import asyncio
 import base64
-import json
 import mimetypes
 import sys
 from pathlib import Path
@@ -22,18 +21,6 @@ RETRY_WAIT = 3    # seconds to wait before the 2nd try, 6 before the 3rd
 def log(*args):
     """stdout is the MCP channel of this server, so log to stderr."""
     print(*args, file=sys.stderr, flush=True)
-
-
-def save_quotation_state(quotation_id, data):
-    path = Path("quotation_states")
-    path.mkdir(exist_ok=True)
-
-    file_path = path / f"{quotation_id}.json"
-
-    with open(file_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=4, ensure_ascii=False)
-
-    return str(file_path)
 
 
 class StructuredOutput(BaseModel):
@@ -142,10 +129,11 @@ async def _read_bill(structured_llm, image_base64: str, mime_type: str) -> dict:
     )
     result = response.model_dump()
 
-    if len(result["monthly_consumption"]) != 12:
-        raise ValueError(
-            f"The AI returned {len(result['monthly_consumption'])} months of consumption instead of 12."
-        )
+    months = result["monthly_consumption"]
+    if len(months) != 12:
+        raise ValueError(f"The AI returned {len(months)} months of consumption instead of 12.")
+    if not any(months.values()):
+        raise ValueError("The AI found no consumption values on the bill.")
     return result
 
 

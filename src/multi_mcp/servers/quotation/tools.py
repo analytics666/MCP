@@ -1,13 +1,16 @@
 import sys
+from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# this server is started as a plain script, so add  .../src  to import multi_mcp
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from multi_mcp.workdir import job_dir   # noqa: E402
 from services.bill_info_extractor import information_extractor
 from services.solar_calculator import solar_calculation
 from services.PvWATT_api_req import request_info
 from services.chart_generator import chart_generators
 from services.pptx_generation import pptx_generator
-from pathlib import Path
 
 
 def log(*args):
@@ -107,18 +110,20 @@ async def generate_solar_analysis(
     city: str,
     required_capacity: float,
     monthly_consumption: list[float],
+    job_id: str,
 ) -> dict:
     """
     Generate solar generation analysis using PVWatts and create the charts.
 
-    Inputs: city, required_capacity, monthly_consumption (12 values).
+    Inputs: city, required_capacity, monthly_consumption (12 values),
+    job_id (the id of this quotation request, the charts are saved in its own folder).
     """
     try:
         PvWatt_response = await request_info(city, required_capacity)
         data = PvWatt_response.json()["outputs"]
         data["monthly_consumption"] = monthly_consumption
 
-        await chart_generators(data)
+        await chart_generators(data, job_dir(job_id))
 
         return {"status": "solar_analysis_completed", "solar_data": data}
 
@@ -127,15 +132,16 @@ async def generate_solar_analysis(
         return {"status": "error", "error": repr(e)}
 
 
-async def create_quotation(quotation_information: dict) -> dict:
+async def create_quotation(quotation_information: dict, job_id: str) -> dict:
     """
     Generate the final solar quotation PPTX from the predefined template.
+    job_id is the id of this quotation request (its charts are read from, and the PPTX is saved in, its own folder).
 
     Use only after bill analysis and solar analysis succeeded.
     Do not modify or invent quotation information.
     """
     try:
-        path = pptx_generator(quotation_information)  # normal function, not async
+        path = pptx_generator(quotation_information, job_dir(job_id))  # normal function, not async
         return {"status": "quotation_created", "path": str(path)}
 
     except Exception as e:

@@ -24,9 +24,8 @@ from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.tools import load_mcp_tools
-from langchain_groq import ChatGroq
 
-from multi_mcp.client.llm_manager import fast
+from multi_mcp.client.llm_manager import fast, text_of
 load_dotenv()
 
 SERVERS = Path(__file__).resolve().parents[1] / "servers"
@@ -110,7 +109,7 @@ async def get_session(name):
 
         if session is not None:
             try:
-                await asyncio.wait_for(session.send_ping(), 10)
+                await asyncio.wait_for(session.send_ping(), 30)
             except Exception:
                 _tasks[name].cancel()           # the server is dead -> stop it, start a new one
                 session = None
@@ -161,8 +160,8 @@ async def _load_agent_tools():
 async def main(query):
     """Chat with the agent. Always returns the answer as plain text.
 
-    Models are tried one by one (primary first). Any model error - 429 quota, 503 overloaded,
-    timeout, bad reply - moves on to the next model.
+    fast() tries its models one by one (primary first): any model error - 429 quota,
+    503 overloaded, timeout - moves on to the next model.
     """
     try:
         tools = await _load_agent_tools()
@@ -176,32 +175,16 @@ async def main(query):
         out = await asyncio.wait_for(
             agent.ainvoke({"messages": [{"role": "user", "content": query}]}), 180
         )
-
-        response = out["messages"][-1].content
-
-        if isinstance(response, list):
-            response = "\n".join(
-                block["text"]
-                for block in response
-                if block.get("type") == "text")
-            
-        return (response)
-    
+        return text_of(out["messages"][-1])
     except Exception as e:
-        
-        print(f"failed: {_error_text(e)}  -> trying the next one",
-                file=sys.stderr)
+        print(f"[agent] failed: {_error_text(e)}", file=sys.stderr)
         traceback.print_exc()
-
-    # return f"Sorry, every model failed. Last error: {_error_text(last_error)}"
-
-
-
+        return f"Sorry, something went wrong: {_error_text(e)}"
 
 
 # ---------------------------------------------------------------- quotation
 
-async def resume_quotation(bill_info, required_capacity, monthly_consumption, form):
+async def resume_quotation(bill_info, required_capacity, monthly_consumption, form, job_id):
     """The 3 steps after the form. Returns the last dict (or the first error)."""
     q = "quotation"
 
@@ -217,10 +200,12 @@ async def resume_quotation(bill_info, required_capacity, monthly_consumption, fo
         "city": a["city"],
         "required_capacity": a["required_capacity"],
         "monthly_consumption": monthly_consumption,
+        "job_id": job_id,
     })
     if b.get("status") != "solar_analysis_completed":
         return b
 
     return await call_tool(q, "create_quotation", {
         "quotation_information": a["quotation_information"],
+        "job_id": job_id,
     })

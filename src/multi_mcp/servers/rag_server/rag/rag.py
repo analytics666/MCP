@@ -14,7 +14,7 @@ DOCS_PATH = str(RAG_DIR / "data")
 
 # this server is started as a plain script, so add  .../src  to import the shared llm_manager
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
-from multi_mcp.client.llm_manager import get_llm, text_of   # noqa: E402
+from multi_mcp.client.llm_manager import fast, text_of   # noqa: E402
 
 load_dotenv()
 warnings.filterwarnings("ignore")
@@ -104,8 +104,8 @@ Retrieved context:
 User question:
 {query}
 """
-        # FAST profile: primary model first, the fallback model if it fails
-        return text_of(get_llm("FAST").invoke(prompt))
+        # fast(): primary model first, the fallback models if it fails
+        return text_of(fast().invoke(prompt))
 
 
 if __name__ == "__main__":

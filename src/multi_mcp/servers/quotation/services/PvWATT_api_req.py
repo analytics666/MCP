@@ -1,5 +1,7 @@
-import requests
+import asyncio
 import os
+
+import requests
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -30,7 +32,8 @@ async def request_info(city, required_capacity):
         "dc_ac_ratio":1.2
     }
 
-    response = requests.get(url, params=params, timeout=30)
+    # requests is blocking: run it in a thread, so the quotation server keeps answering other users
+    response = await asyncio.to_thread(requests.get, url, params=params, timeout=30)
 
     if response.status_code != 200:
         # do not raise_for_status(): its message contains the URL including the api_key

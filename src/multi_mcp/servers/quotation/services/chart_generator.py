@@ -6,12 +6,12 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import numpy as np
 
-# charts are saved next to this file (stdout must stay clean: it is the MCP channel)
-CHART_DIR = Path(__file__).resolve().parent / "sample chats"
 
-
-async def chart_generators(dict_response):
-    CHART_DIR.mkdir(exist_ok=True)
+async def chart_generators(dict_response, chart_dir):
+    """Save the 3 charts of ONE request into its own folder (chart_dir)."""
+    folder = Path(chart_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    plt.close("all")      # no half-finished figures from an earlier failed request
 
     data = pd.DataFrame(dict_response)
     data["months"] = ["January", "February", "March", "April",
@@ -26,7 +26,7 @@ async def chart_generators(dict_response):
     ax.yaxis.grid(True, alpha=0.7)
     plt.title("Solar Radiation (kWh / m2/ day)")
     # plt.xticks(rotation = 45)
-    plt.savefig(CHART_DIR / "Solar_Radiation_(kWh - m2- day).jpg")
+    plt.savefig(folder / "Solar_Radiation_(kWh - m2- day).jpg")
     # plt.show()
     
     # Solar AC Energy in kWh
@@ -37,7 +37,7 @@ async def chart_generators(dict_response):
     ax.yaxis.grid(True, alpha=0.7)
     plt.title("Solar AC  Energy in kWh")
     # plt.xticks(rotation = 45)
-    plt.savefig(CHART_DIR / "Solar_AC_Energy_in_kWh.jpg")
+    plt.savefig(folder / "Solar_AC_Energy_in_kWh.jpg")
     # plt.show()
     
     # M-O-M Generation Analysis
@@ -106,7 +106,7 @@ async def chart_generators(dict_response):
     # 6. Legend & Layout
     ax.legend(frameon=True, facecolor="white", edgecolor="none")
     plt.tight_layout()
-    plt.savefig(CHART_DIR / "M-O-M Generation Analysis.jpg")
+    plt.savefig(folder / "M-O-M Generation Analysis.jpg")
     # plt.show()
 
     plt.close("all")

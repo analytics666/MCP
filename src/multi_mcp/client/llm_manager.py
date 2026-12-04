@@ -68,3 +68,22 @@ def fast():
         fallback_llm,
         secondary_llm
     ])
+
+
+# --------------------------------
+# Helper – plain text of a reply
+# --------------------------------
+
+def text_of(response):
+    """Plain text of a model reply. Gemini can return a list of content blocks."""
+    content = getattr(response, "content", response)
+    if isinstance(content, str):
+        return content
+
+    parts = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and block.get("type", "text") == "text":
+            parts.append(block.get("text", ""))
+    return "".join(parts)

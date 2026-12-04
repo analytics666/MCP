@@ -10,10 +10,9 @@ from datetime import date
 HERE = Path(__file__).resolve().parent
 
 TEMPLATE_PATH = HERE / "quotation_template.pptx"   # put your template next to this file
-OUTPUT_PATH = HERE / "quotation_output.pptx"
 
-# Charts go on slide 7, one below the other, in this order
-CHART_DIR = HERE / "sample chats"
+# Charts go on slide 7, one below the other, in this order.
+# They are read from the request's own folder (see multi_mcp/workdir.py), saved by chart_generator.py
 CHART_SLIDE = 7
 CHART_FILES = [
     "Solar_Radiation_(kWh - m2- day).jpg",   # 1st (top)
@@ -102,7 +101,7 @@ def replace_in_text_frame(text_frame, information):
                 ):
                     continue
 
-                replacement = str(value)
+                replacement = "" if value is None else str(value)
 
                 # -----------------------------------------
                 # Placeholder is inside ONE run
@@ -213,7 +212,7 @@ def process_shape(shape, information):
                 )
 
 
-def add_charts(prs):
+def add_charts(prs, chart_dir):
     """Stack the 3 charts on slide 7 (top to bottom), keeping their proportions."""
 
     if len(prs.slides) < CHART_SLIDE:
@@ -224,7 +223,7 @@ def add_charts(prs):
     # (file, height / width) of every chart that exists
     charts = []
     for name in CHART_FILES:
-        file = CHART_DIR / name
+        file = Path(chart_dir) / name
         if file.is_file():
             with Image.open(file) as img:
                 charts.append((file, img.height / img.width))
@@ -250,10 +249,10 @@ def add_charts(prs):
         top += height + gap
 
 
-def pptx_generator(information):
+def pptx_generator(information, folder):
     """
-    Generate the final quotation PPTX
-    from the predefined template.
+    Generate the final quotation PPTX from the predefined template.
+    Charts are read from, and the PPTX is saved into, the request's own folder.
     """
 
     if not Path(TEMPLATE_PATH).is_file():
@@ -270,11 +269,12 @@ def pptx_generator(information):
                 information
             )
 
-    add_charts(prs)
+    add_charts(prs, folder)
 
-    prs.save(str(OUTPUT_PATH))
+    output_path = Path(folder) / "quotation.pptx"
+    prs.save(str(output_path))
 
-    return str(OUTPUT_PATH)
+    return str(output_path)
 
 
 if __name__ == "__main__":
@@ -285,4 +285,4 @@ if __name__ == "__main__":
         "consumer_no": "123456789012",
         "date": date.today().strftime("%d/%m/%Y"),
     }
-    print(pptx_generator(test_information))
+    print(pptx_generator(test_information, HERE))

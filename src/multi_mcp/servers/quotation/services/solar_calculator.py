@@ -52,7 +52,7 @@ async def solar_calculation(bill_info, required_capacity, user_input_fields):
     "solar_pv_module": solar_pv_module,
     "quantity": quantity,
     "sgt_inverter": sgt_inverter,
-    "phase": bill_info["phase"],
+    "phase": bill_info.get("phase") or "-",   # the bill may not show it
     "dc_cable": dc_cable,
     "sms_remark": sms_remark,
     "range": module_range,
