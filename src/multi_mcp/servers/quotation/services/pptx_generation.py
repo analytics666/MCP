@@ -11,17 +11,22 @@ HERE = Path(__file__).resolve().parent
 
 TEMPLATE_PATH = HERE / "quotation_template.pptx"   # put your template next to this file
 
-# Charts go on slide 7, one below the other, in this order.
-# They are read from the request's own folder (see multi_mcp/workdir.py), saved by chart_generator.py
-CHART_SLIDE = 7
-CHART_FILES = [
-    "Solar_Radiation_(kWh - m2- day).jpg",   # 1st (top)
-    "Solar_AC_Energy_in_kWh.jpg",            # 2nd
-    "M-O-M Generation Analysis.jpg",         # 3rd (bottom)
-]
-# free area on the slide, in inches - adjust to your template's title / footer
-CHART_TOP, CHART_BOTTOM, CHART_SIDE, CHART_GAP = 5, 0.4, 0.6, 0.19
 
+# free area on the slide, in inches - adjust to your template's title / footer
+CHART_SLIDE = 7
+
+CHART_FILES = [
+    "Solar_Radiation_(kWh - m2- day).jpg",
+    "Solar_AC_Energy_in_kWh.jpg",
+    "M-O-M Generation Analysis.jpg",
+]
+
+# Chart positioning
+CHART_LEFT = 0.14
+CHART_WIDTH = 0.74
+CHART_TOP = 0.285
+CHART_BOTTOM = 0.32
+CHART_GAP = 0.052
 
 def replace_in_text_frame(text_frame, information):
     """
